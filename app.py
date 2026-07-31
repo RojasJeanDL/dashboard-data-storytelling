@@ -12,6 +12,7 @@ Data: 100% synthetic, deterministically generated from a fixed seed.
 Profit: GROSS profit (revenue - COGS) throughout. Not net profitability.
 """
 
+from pathlib import Path
 from typing import Optional, Tuple
 
 import pandas as pd
@@ -275,16 +276,41 @@ MESSAGES = {
 }
 
 
-@st.cache_data(show_spinner=False)
-def get_cached_fact_table() -> pd.DataFrame:
-    """Loads the persisted fact table once per process (immutable copy per caller)."""
-    return load_star_schema(data_path="data/enterprise_retail_sales.csv").fact_sales
+DATA_PATH = "data/enterprise_retail_sales.csv"
+
+# Columns the KPI engine requires. Checked at startup so a code/data mismatch
+# fails with an actionable message instead of a bare KeyError halfway down the page.
+REQUIRED_FACT_COLUMNS = ("order_line_id", "order_id", "order_units", "date_key", "revenue", "gross_profit", "quantity")
+
+
+def _data_fingerprint(path: str) -> Tuple[int, int]:
+    """Size and mtime of the data file, used as a cache key.
+
+    Without this, `@st.cache_data` on a zero-argument loader never invalidates:
+    the CSV can change underneath a running process (a redeploy, a regeneration)
+    and the app keeps serving the previously cached DataFrame indefinitely.
+    """
+    file = Path(path)
+    if not file.exists():
+        return (0, 0)
+    stat = file.stat()
+    return (stat.st_size, int(stat.st_mtime))
 
 
 @st.cache_data(show_spinner=False)
-def get_available_years() -> list[int]:
+def get_cached_fact_table(fingerprint: Tuple[int, int]) -> pd.DataFrame:  # noqa: ARG001
+    """Loads the persisted fact table, re-reading whenever the file changes.
+
+    `fingerprint` is not used in the body: it exists purely so the cache key
+    tracks the underlying file.
+    """
+    return load_star_schema(data_path=DATA_PATH).fact_sales
+
+
+@st.cache_data(show_spinner=False)
+def get_available_years(fingerprint: Tuple[int, int]) -> list[int]:
     """Years actually present in the fact table, newest first."""
-    fact = get_cached_fact_table()
+    fact = get_cached_fact_table(fingerprint)
     return sorted({int(k) // 10000 for k in fact["date_key"]}, reverse=True)
 
 
@@ -329,8 +355,21 @@ def kpi_card(title: str, value: str, badge_text: str, badge_class: str, subtext:
 
 
 # ---------------------------------------------------------------- Sidebar state
-base_fact = get_cached_fact_table()
-available_years = get_available_years()
+_fingerprint = _data_fingerprint(DATA_PATH)
+base_fact = get_cached_fact_table(_fingerprint)
+available_years = get_available_years(_fingerprint)
+
+# Fail fast and legibly if code and data are out of step — e.g. a deployment that
+# synced app.py but left an older data/ or src/ behind.
+_missing = [c for c in REQUIRED_FACT_COLUMNS if c not in base_fact.columns]
+if _missing:
+    st.error(
+        f"Data/code mismatch: the fact table is missing {_missing}. "
+        f"It has {list(base_fact.columns)}. "
+        "This usually means a stale deployment — reboot the app so it re-syncs "
+        "the repository, or delete data/ locally to force regeneration."
+    )
+    st.stop()
 
 with st.sidebar:
     st.markdown("### 🌐 Language / Idioma")
