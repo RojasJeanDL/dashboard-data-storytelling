@@ -31,12 +31,17 @@
 ## 🇬🇧 What this is
 
 An executive Business Intelligence dashboard built on a **Star Schema** over
-25,000 synthetic B2B/B2C transactions (2024–2025), implementing Python
-equivalents of Power BI **DAX** measures and presenting them as a **three-level
-visual hierarchy** with a written analytical narrative.
+**25,000 synthetic B2B/B2C orders — 45,561 order lines** (2024–2025), implementing
+Python equivalents of Power BI **DAX** measures and presenting them as a
+**three-level visual hierarchy** with a written analytical narrative.
+
+The fact table is at **order-line grain**: an order carries one or more product
+lines, exactly as a real order management system records it. That is what makes
+Average Order Value a genuine basket metric rather than an average line value.
 
 **Level 1 — Executive summary.** Four KPI cards: revenue with YoY, gross profit
-and margin, orders and AOV, Pareto top-20% concentration.
+and margin, orders with basket-level AOV and lines per order, Pareto top-20%
+concentration.
 **Level 2 — Dynamics.** Monthly revenue trajectory with YoY growth on a secondary
 axis; gross margin by product category.
 **Level 3 — Distribution & audit.** Empirical Lorenz curve for the Pareto 80/20
@@ -45,9 +50,14 @@ test, regional revenue vs gross profit, and a filterable, exportable order table
 ## 🇪🇸 Qué es
 
 Un dashboard ejecutivo de Business Intelligence construido sobre un **Esquema
-Estrella** de 25.000 transacciones sintéticas B2B/B2C (2024–2025), que implementa
-en Python los equivalentes de las medidas **DAX** de Power BI y los presenta en
-una **jerarquía visual de tres niveles** con narrativa analítica escrita.
+Estrella** de 25.000 pedidos sintéticos B2B/B2C — **45.561 líneas de pedido**
+(2024–2025), que implementa en Python los equivalentes de las medidas **DAX** de
+Power BI y los presenta en una **jerarquía visual de tres niveles** con narrativa
+analítica escrita.
+
+La tabla de hechos tiene **grano de línea de pedido**: un pedido agrupa una o más
+líneas de producto, como lo registra un sistema de gestión de pedidos real. Es lo
+que convierte el ticket medio (AOV) en una métrica de cesta legítima.
 
 ---
 
@@ -98,7 +108,7 @@ separate setup step. One-click launchers are also provided:
 
 ```bash
 pip install -r requirements-dev.txt
-pytest -q                              # 19 tests
+pytest -q                              # 24 tests
 python scripts/benchmark_kpis.py       # reproduces the latency table in the report
 ```
 
@@ -114,7 +124,7 @@ dashboard-data-storytelling/
 │   ├── kpi_metrics.py           # DAX-equivalent KPI engine (YoY, MoM, margin, AOV, Pareto)
 │   └── visualization_utils.py   # Corporate Plotly theme and the 4 chart builders
 ├── tests/
-│   └── test_star_schema_kpi.py  # 19 unit/integration/regression tests
+│   └── test_star_schema_kpi.py  # 24 unit/integration/regression tests
 ├── scripts/
 │   └── benchmark_kpis.py        # Reproducible latency benchmark
 ├── notebooks/
@@ -133,9 +143,18 @@ dashboard-data-storytelling/
 ## 🧮 Methodology
 
 ### Dimensional model
-One fact table (`fact_sales`, 25,000 rows) joined to four conformed dimensions
-(`dim_dates`, `dim_customers`, `dim_products`, `dim_regions`). Full column
-semantics are in **[docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md)**.
+One fact table (`fact_sales`, **45,561 order lines across 25,000 orders**) joined to
+four conformed dimensions (`dim_dates`, `dim_customers`, `dim_products`,
+`dim_regions`). Full column semantics are in
+**[docs/DATA_DICTIONARY.md](docs/DATA_DICTIONARY.md)**.
+
+**Order-line grain and its invariants.** Basket sizes follow a measured
+distribution (56% single-line, mean 1.82 lines and 4.94 units per order). Three
+invariants are enforced and tested, mirroring what a real OMS guarantees: an order
+never carries the same SKU on two lines (duplicates are consolidated by summing
+units), every line of an order shares the same header attributes, and line IDs are
+unique. The volume discount is earned by the **order** on total basket units, so a
+4 + 8 unit basket qualifies even though neither line reaches the threshold alone.
 
 Referential integrity is not assumed — `StarSchema.validate_referential_integrity()`
 counts orphan keys per foreign key on every load, and the loader regenerates the
@@ -147,6 +166,13 @@ parameters that produced the facts.
 Year and month slicing use integer arithmetic on `date_key` (`YYYYMMDD`) instead
 of pandas datetime accessors: `date_key // 10000` for the year, `date_key // 100`
 for the year-month.
+
+**Counting orders by dimension is done once, not summed.** The dimension label is
+mapped onto the fact table and `order_id` counted distinct per group. Aggregating
+per product and then summing would double-count a basket holding two SKUs of the
+same category. As a result `orders` means *"distinct orders containing this
+group"* and does not sum to the global order count — that is correct, and it is
+under test.
 
 **Growth metrics return `None`, never `0.0`, when the baseline is missing.**
 Selecting 2024 — which has no 2023 to compare against — shows `N/A`, not "+0.0%
@@ -168,12 +194,18 @@ These are properties of the model, stated up front rather than buried:
 | # | Limitation | Why it matters |
 | :-- | :--- | :--- |
 | **L1** | **`gross_profit` is gross, not net.** It excludes OPEX, customer acquisition cost, shipping, returns and tax. | The blended ~64% margin is a *gross* margin. It is not comparable to a real retailer's net margin, and nothing in this repo labels it "net profit". |
-| **L2** | **Orders are single-line** — one `order_id` maps to one product line. | AOV here equals average line value. A true basket-level AOV needs multi-line orders. |
-| **L3** | **The catalogue is SaaS-heavy** (~83% gross margin, ~60% of revenue). | This is what pushes the blended margin above physical-retail norms. |
+| **L3** | **The catalogue is SaaS-heavy** (~83% gross margin, ~61% of revenue). | This is what pushes the blended margin above physical-retail norms. |
 | **L4** | **Only 2024–2025 exist.** | YoY is defined for 2025 only; 2024 correctly reports `N/A`. |
 | **L5** | **Sampling weights ≠ realised growth.** The generator up-weights 2025 by 1.185, but weights are normalised across the full calendar. | Realised YoY is **+16.19%**, not +18.5%. The dashboard reports the measured value. |
 | **L6** | **All amounts are USD.** `dim_regions.currency` is descriptive only. | No FX translation is modelled. |
 | **L7** | **`app.py` has no automated tests.** | The Streamlit layer is verified manually; the KPI engine and chart builders beneath it are covered. |
+| **L8** | **Basket size is independent of customer segment.** Line counts come from one global distribution, so a B2B Enterprise account has the same basket profile as a B2C Prosumer. | Segment-level basket analysis would not be meaningful on this data. |
+| **L9** | **No returns, cancellations or partial shipments.** Every line is a completed sale. | Net revenue equals gross revenue; there is no returns rate to analyse. |
+
+> **Resolved in schema 3.0 — former L2 (single-line orders).** The fact table moved
+> to order-line grain with a realistic basket distribution. The previous model
+> understated AOV by **45.1%**: $2,913.70 average line value vs **$5,310.42** true
+> basket AOV for 2025. The notebook quantifies this directly.
 
 ---
 

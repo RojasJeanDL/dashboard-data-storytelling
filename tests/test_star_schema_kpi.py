@@ -34,7 +34,10 @@ from src.visualization_utils import (
 
 @pytest.fixture(scope="module")
 def schema() -> StarSchema:
-    """A 25k-order in-memory schema shared across tests (never touches disk)."""
+    """A 25k-ORDER in-memory schema shared across tests (never touches disk).
+
+    Note the grain: 25,000 orders expand to ~45,000 order lines.
+    """
     return generate_enterprise_retail_data(n_orders=25000, seed=42, output_path=None)
 
 
@@ -42,7 +45,9 @@ def schema() -> StarSchema:
 
 def test_star_schema_generation_and_integrity(schema):
     """Star Schema cardinalities and 100% foreign-key referential integrity."""
-    assert len(schema.fact_sales) == 25000
+    # Fact grain is the order LINE: 25,000 orders expand to more rows.
+    assert schema.fact_sales["order_id"].nunique() == 25000
+    assert len(schema.fact_sales) > 25000
     assert len(schema.dim_regions) == 4
     assert len(schema.dim_products) == 20
     assert len(schema.dim_customers) == 500
@@ -54,6 +59,75 @@ def test_star_schema_generation_and_integrity(schema):
         "customer_id": 0,
         "date_key": 0,
     }
+
+
+def test_order_grain_invariants(schema):
+    """The order/line model must hold the invariants a real OMS guarantees.
+
+    An order never carries the same SKU on two lines (it consolidates them), and
+    every line of an order shares the same header attributes.
+    """
+    assert schema.validate_order_grain() == {
+        "duplicate_sku_in_order": 0,
+        "inconsistent_order_header": 0,
+        "duplicate_line_id": 0,
+    }
+
+    fact = schema.fact_sales
+    # Line numbering is dense and 1-based within each order.
+    per_order = fact.groupby("order_id")["order_line"]
+    assert (per_order.min() == 1).all()
+    assert (per_order.max() == per_order.count()).all()
+
+    # order_units is the basket total, identical on every line of the order.
+    recomputed = fact.groupby("order_id")["quantity"].transform("sum")
+    assert (recomputed == fact["order_units"]).all()
+
+
+def test_basket_composition_is_multi_line(schema):
+    """REGRESSION (limitation L2): orders must genuinely carry multiple lines.
+
+    Before this model, every order held exactly one product line, which made
+    "Average Order Value" an average LINE value in disguise.
+    """
+    lines_per_order = schema.fact_sales.groupby("order_id").size()
+
+    assert lines_per_order.max() > 1, "orders are still single-line"
+    assert (lines_per_order > 1).mean() > 0.30, "multi-line orders are too rare to be realistic"
+    assert 1.5 <= lines_per_order.mean() <= 2.5
+
+
+def test_aov_is_basket_level_not_line_level(schema):
+    """AOV must divide by DISTINCT orders, not by fact rows."""
+    fact = schema.fact_sales
+    curr = fact[fact["date_key"] // 10000 == 2025]
+
+    kpi = calculate_kpi_summary(schema, current_year=2025)
+    expected_aov = curr["revenue"].sum() / curr["order_id"].nunique()
+    avg_line_value = curr["revenue"].sum() / len(curr)
+
+    assert kpi["aov_curr"] == pytest.approx(expected_aov, abs=0.01)
+    # The whole point of the fix: basket AOV is strictly above line value.
+    assert kpi["aov_curr"] > avg_line_value * 1.2
+
+
+def test_volume_discount_is_earned_at_order_level(schema):
+    """The trade discount applies to the basket total, not to a single line."""
+    fact = schema.fact_sales
+    products = schema.dim_products.set_index("product_id")["base_price"]
+    list_price = fact["product_id"].map(products)
+
+    discounted = fact["order_units"] >= 10
+    # Discounted lines sit ~5% below list; undiscounted lines sit at list.
+    assert (fact.loc[~discounted, "unit_price"] == list_price[~discounted].round(2)).all()
+    ratio = (fact.loc[discounted, "unit_price"] / list_price[discounted]).mean()
+    assert 0.94 <= ratio <= 0.96
+
+    # A single 12-unit line and a basket of 4+8 units must both qualify: the
+    # threshold is evaluated on order_units, so per-line quantity alone cannot
+    # explain every discounted row.
+    multi_line_discounted = discounted & (fact["quantity"] < 10)
+    assert multi_line_discounted.any(), "no basket earned the discount across lines"
 
 
 def test_gross_profit_accounting_identity(schema):
@@ -100,7 +174,9 @@ def test_load_star_schema_recovers_from_stale_metadata(tmp_path):
 
     reloaded = load_star_schema(data_path=str(csv_path))
     assert not any(reloaded.validate_referential_integrity().values())
-    assert len(reloaded.fact_sales) == 25000  # regenerated with defaults
+    # Regenerated with defaults: 25,000 orders, expanded to order-line grain.
+    assert reloaded.fact_sales["order_id"].nunique() == 25000
+    assert len(reloaded.dim_customers) == 500
 
 
 # ------------------------------------------------------------------ KPI engine
@@ -133,6 +209,8 @@ def test_dax_kpi_calculations_and_latency(schema):
     assert kpi["revenue_curr"] > 0
     assert kpi["gross_profit_curr"] > 0
     assert 10.0 <= kpi["gross_margin_pct"] <= 75.0
+    assert kpi["order_lines_curr"] > kpi["orders_curr"]
+    assert 1.5 <= kpi["lines_per_order_curr"] <= 2.5
     assert len(yoy_series) == 12
     assert len(margin_cat) == 4
     assert 75.0 <= top_20_share <= 85.0
@@ -225,6 +303,28 @@ def test_star_schema_filtering_and_immutability(schema):
 
     assert float(schema.fact_sales["revenue"].sum()) == orig_rev
     assert 0 < kpi_filtered["revenue_curr"] < orig_rev
+
+
+def test_dimension_orders_are_not_double_counted(schema):
+    """REGRESSION: distinct orders per group must be counted once, not summed.
+
+    At order-line grain, pre-aggregating orders per product and then summing per
+    category inflates any order carrying two products of the same category.
+    """
+    fact = schema.fact_sales
+    by_cat = calculate_profit_margin_by_dimension(schema, dimension="category")
+
+    enriched = fact.merge(schema.dim_products[["product_id", "category"]], on="product_id", how="left")
+    for _, row in by_cat.iterrows():
+        expected = enriched.loc[enriched["category"] == row["category"], "order_id"].nunique()
+        assert row["orders"] == expected, f"{row['category']}: {row['orders']} != {expected}"
+        # A category is reached by fewer orders than it has lines whenever any
+        # basket carries two SKUs of that category.
+        assert row["orders"] <= row["order_lines"]
+
+    # Revenue still reconciles exactly against the fact table.
+    assert by_cat["revenue"].sum() == pytest.approx(fact["revenue"].sum(), abs=0.01)
+    assert by_cat["order_lines"].sum() == len(fact)
 
 
 def test_unsupported_dimension_raises(schema):

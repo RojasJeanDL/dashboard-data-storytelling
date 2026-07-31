@@ -9,6 +9,12 @@ This module is responsible for:
    - Fact Table: fact_sales
    - Dimension Tables: dim_dates, dim_customers, dim_products, dim_regions
 
+IMPORTANT — fact table grain:
+    One row = ONE ORDER LINE, not one order. An order (`order_id`) holds one or
+    more lines, each for a distinct product. This is the grain a real order
+    management system uses, and it is what makes Average Order Value a genuine
+    basket-level metric rather than an average line value.
+
 IMPORTANT — accounting semantics:
     The fact table exposes `gross_profit = revenue - COGS`, where COGS is
     `unit_cost * quantity`. This is GROSS profit (contribution margin), NOT net
@@ -28,7 +34,8 @@ import numpy as np
 import pandas as pd
 
 # Bumped whenever the fact-table column contract changes.
-SCHEMA_VERSION = "2.0"
+# 3.0 — fact grain moved from one-row-per-order to one-row-per-order-line.
+SCHEMA_VERSION = "3.0"
 
 # Default generation parameters. Persisted alongside the CSV so that dimensions
 # can be rebuilt with the exact parameters used to build the fact table.
@@ -38,14 +45,28 @@ DEFAULT_START_DATE = "2024-01-01"
 DEFAULT_END_DATE = "2025-12-31"
 DEFAULT_SEED = 42
 
+# Basket-size mix: share of orders carrying 1, 2, 3, ... distinct product lines.
+# Weighted toward small baskets (B2C prosumer traffic) with a long tail of larger
+# B2B purchase orders. Expected value ~1.95 lines/order before SKU consolidation.
+BASKET_LINE_COUNTS = np.array([1, 2, 3, 4, 5, 6, 7, 8])
+BASKET_LINE_WEIGHTS = np.array([0.55, 0.22, 0.11, 0.06, 0.03, 0.015, 0.010, 0.005])
+
+# An order qualifying for the commercial volume discount, measured on TOTAL units
+# across the basket (not per line) — this is how trade discounts actually work.
+VOLUME_DISCOUNT_UNIT_THRESHOLD = 10
+VOLUME_DISCOUNT_RATE = 0.05
+
 FACT_COLUMNS = [
+    "order_line_id",
     "order_id",
+    "order_line",
     "date_key",
     "date",
     "customer_id",
     "product_id",
     "region_id",
     "quantity",
+    "order_units",
     "unit_price",
     "unit_cost",
     "revenue",
@@ -65,15 +86,21 @@ class StarSchema:
     dim_regions: pd.DataFrame
 
     def get_summary_stats(self) -> Dict[str, float]:
-        """Returns basic record counts and revenue audit numbers."""
+        """Returns record counts, basket composition and revenue audit numbers."""
+        fact = self.fact_sales
+        n_lines = len(fact)
+        n_orders = int(fact["order_id"].nunique()) if n_lines else 0
         return {
-            "fact_rows": len(self.fact_sales),
+            "fact_rows_order_lines": n_lines,
+            "distinct_orders": n_orders,
+            "avg_lines_per_order": round(n_lines / n_orders, 3) if n_orders else 0.0,
+            "avg_units_per_order": round(float(fact["quantity"].sum()) / n_orders, 3) if n_orders else 0.0,
             "dim_dates_rows": len(self.dim_dates),
             "dim_customers_rows": len(self.dim_customers),
             "dim_products_rows": len(self.dim_products),
             "dim_regions_rows": len(self.dim_regions),
-            "total_revenue": float(self.fact_sales["revenue"].sum()),
-            "total_gross_profit": float(self.fact_sales["gross_profit"].sum()),
+            "total_revenue": float(fact["revenue"].sum()),
+            "total_gross_profit": float(fact["gross_profit"].sum()),
         }
 
     def validate_referential_integrity(self) -> Dict[str, int]:
@@ -93,6 +120,32 @@ class StarSchema:
         return {
             fk: int((~self.fact_sales[fk].isin(set(dim_keys))).sum())
             for fk, dim_keys in checks.items()
+        }
+
+    def validate_order_grain(self) -> Dict[str, int]:
+        """Checks the invariants that define the order-line grain.
+
+        A real order management system never emits two lines for the same SKU on
+        the same order (it consolidates them), and every line of an order shares
+        the same header attributes (date, customer, region).
+
+        Returns:
+            Mapping of invariant -> number of violations. All zeros means the
+            order/line model is internally consistent.
+        """
+        fact = self.fact_sales
+        if fact.empty:
+            return {"duplicate_sku_in_order": 0, "inconsistent_order_header": 0, "duplicate_line_id": 0}
+
+        dup_sku = int(fact.duplicated(subset=["order_id", "product_id"]).sum())
+        dup_line = int(fact.duplicated(subset=["order_line_id"]).sum())
+        header = fact.groupby("order_id")[["date_key", "customer_id", "region_id"]].nunique()
+        inconsistent = int((header > 1).any(axis=1).sum())
+
+        return {
+            "duplicate_sku_in_order": dup_sku,
+            "inconsistent_order_header": inconsistent,
+            "duplicate_line_id": dup_line,
         }
 
 
@@ -220,7 +273,8 @@ def generate_enterprise_retail_data(
     """Generates a synthetic enterprise retail dataset and returns a StarSchema.
 
     Args:
-        n_orders: Total sales transactions to simulate across the date range
+        n_orders: Number of ORDERS to simulate. Each order carries one or more
+            product lines, so the resulting fact table has more rows than this.
         start_date: Beginning date of simulation
         end_date: Ending date of simulation
         seed: Random seed for exact reproducibility
@@ -253,58 +307,79 @@ def generate_enterprise_retail_data(
     day_weights = base_trend * seasonality
     day_weights = day_weights / day_weights.sum()
 
-    # 3. Sample fact transactions (fully vectorized)
-    sampled_day_indices = rng.choice(days, size=n_orders, p=day_weights)
-    sampled_dates = dim_dates.iloc[sampled_day_indices].reset_index(drop=True)
+    # 3. ORDER HEADERS — sampled once per order, then repeated across its lines.
+    #    Date, customer and region are header attributes: every line of an order
+    #    must share them, exactly as in an order management system.
+    order_day_idx = rng.choice(days, size=n_orders, p=day_weights)
+    order_cust_idx = rng.choice(len(dim_customers), size=n_orders, p=customer_weights)
+    region_weights = np.array([0.40, 0.30, 0.18, 0.12])  # NA / EMEA / LATAM / APAC
+    order_region_idx = rng.choice(len(dim_regions), size=n_orders, p=region_weights)
+    order_ids = np.array([f"ORD-{202400000 + i + 1}" for i in range(n_orders)])
 
-    sampled_cust_indices = rng.choice(len(dim_customers), size=n_orders, p=customer_weights)
-    sampled_customers = dim_customers.iloc[sampled_cust_indices].reset_index(drop=True)
+    # 4. BASKET COMPOSITION — how many product lines each order carries.
+    lines_per_order = rng.choice(BASKET_LINE_COUNTS, size=n_orders, p=BASKET_LINE_WEIGHTS)
+    total_lines = int(lines_per_order.sum())
 
-    # Product popularity weights (Software and Electronics higher volume)
+    # Expand header attributes to line level.
+    order_of_line = np.repeat(np.arange(n_orders), lines_per_order)
+
+    # 5. LINE ATTRIBUTES — product and quantity vary per line.
     prod_weights = np.array([4, 4, 2, 5, 5, 6, 6, 4, 3, 4, 3, 3, 1, 4, 3, 4, 4, 5, 4, 3], dtype=float)
     prod_weights = prod_weights / prod_weights.sum()
-    sampled_prod_indices = rng.choice(len(dim_products), size=n_orders, p=prod_weights)
-    sampled_products = dim_products.iloc[sampled_prod_indices].reset_index(drop=True)
+    line_prod_idx = rng.choice(len(dim_products), size=total_lines, p=prod_weights)
+    line_quantities = np.clip(rng.poisson(lam=2.5, size=total_lines), 1, 25)
 
-    # Region weights (NA 40%, EMEA 30%, LATAM 18%, APAC 12%)
-    region_weights = np.array([0.40, 0.30, 0.18, 0.12])
-    sampled_reg_indices = rng.choice(len(dim_regions), size=n_orders, p=region_weights)
-    sampled_regions = dim_regions.iloc[sampled_reg_indices].reset_index(drop=True)
-
-    # Quantity: Poisson mixture clipped to 1..25 units per line item
-    quantities = rng.poisson(lam=2.5, size=n_orders)
-    quantities = np.clip(quantities, 1, 25)
-
-    # Financials
-    unit_prices = sampled_products["base_price"].to_numpy()
-    unit_costs = sampled_products["unit_cost"].to_numpy()
-
-    # Volume discount: orders of 10+ units get 5% off list price
-    discount_multiplier = np.where(quantities >= 10, 0.95, 1.0)
-    effective_unit_prices = (unit_prices * discount_multiplier).round(2)
-
-    revenues = (effective_unit_prices * quantities).round(2)
-    costs = (unit_costs * quantities).round(2)
-    gross_profits = (revenues - costs).round(2)
-
-    fact_sales = pd.DataFrame(
+    lines = pd.DataFrame(
         {
-            "order_id": [f"ORD-{202400000 + i + 1}" for i in range(n_orders)],
-            "date_key": sampled_dates["date_key"].to_numpy(),
-            "date": sampled_dates["date"].to_numpy(),
-            "customer_id": sampled_customers["customer_id"].to_numpy(),
-            "product_id": sampled_products["product_id"].to_numpy(),
-            "region_id": sampled_regions["region_id"].to_numpy(),
-            "quantity": quantities,
-            "unit_price": effective_unit_prices,
-            "unit_cost": unit_costs,
-            "revenue": revenues,
-            "cost": costs,
-            "gross_profit": gross_profits,
+            "order_id": order_ids[order_of_line],
+            "date_key": dim_dates["date_key"].to_numpy()[order_day_idx][order_of_line],
+            "date": dim_dates["date"].to_numpy()[order_day_idx][order_of_line],
+            "customer_id": dim_customers["customer_id"].to_numpy()[order_cust_idx][order_of_line],
+            "product_id": dim_products["product_id"].to_numpy()[line_prod_idx],
+            "region_id": dim_regions["region_id"].to_numpy()[order_region_idx][order_of_line],
+            "quantity": line_quantities,
+            "unit_cost": dim_products["unit_cost"].to_numpy()[line_prod_idx],
+            "base_price": dim_products["base_price"].to_numpy()[line_prod_idx],
         }
     )
 
-    fact_sales = fact_sales.sort_values("date_key").reset_index(drop=True)
+    # 6. SKU CONSOLIDATION — an order never carries the same product on two
+    #    separate lines; a real system merges them and sums the units. Doing this
+    #    here (rather than rejection-sampling distinct products) keeps generation
+    #    vectorised and guarantees the (order_id, product_id) uniqueness invariant.
+    lines = (
+        lines.groupby(["order_id", "product_id"], as_index=False, sort=False)
+        .agg(
+            date_key=("date_key", "first"),
+            date=("date", "first"),
+            customer_id=("customer_id", "first"),
+            region_id=("region_id", "first"),
+            quantity=("quantity", "sum"),
+            unit_cost=("unit_cost", "first"),
+            base_price=("base_price", "first"),
+        )
+    )
+
+    # 7. COMMERCIAL TERMS — the volume discount is earned by the ORDER, on total
+    #    units across the whole basket, not by an individual line.
+    lines["order_units"] = lines.groupby("order_id")["quantity"].transform("sum")
+    discount_multiplier = np.where(
+        lines["order_units"].to_numpy() >= VOLUME_DISCOUNT_UNIT_THRESHOLD,
+        1.0 - VOLUME_DISCOUNT_RATE,
+        1.0,
+    )
+
+    lines["unit_price"] = (lines["base_price"].to_numpy() * discount_multiplier).round(2)
+    lines["revenue"] = (lines["unit_price"] * lines["quantity"]).round(2)
+    lines["cost"] = (lines["unit_cost"] * lines["quantity"]).round(2)
+    lines["gross_profit"] = (lines["revenue"] - lines["cost"]).round(2)
+
+    # 8. Deterministic ordering, then line numbering within each order.
+    lines = lines.sort_values(["date_key", "order_id", "product_id"]).reset_index(drop=True)
+    lines["order_line"] = lines.groupby("order_id").cumcount() + 1
+    lines["order_line_id"] = lines["order_id"] + "-L" + lines["order_line"].astype(str)
+
+    fact_sales = lines[FACT_COLUMNS].reset_index(drop=True)
 
     # 4. Persist fact table + generation metadata
     if output_path:

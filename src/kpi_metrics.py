@@ -67,11 +67,21 @@ def calculate_kpi_summary(schema: StarSchema, current_year: int = 2025) -> Dict[
     margin_curr = (gp_curr / rev_curr * 100.0) if rev_curr > 0 else 0.0
     margin_prev = (gp_prev / rev_prev * 100.0) if rev_prev > 0 else None
 
+    # Orders are counted DISTINCT: the fact table is at order-line grain, so
+    # len(df) counts lines, not orders. AOV must divide by orders to be a true
+    # basket-level ticket rather than an average line value.
     orders_curr = int(df_curr["order_id"].nunique())
     orders_prev = int(df_prev["order_id"].nunique())
 
     aov_curr = (rev_curr / orders_curr) if orders_curr > 0 else 0.0
     aov_prev = (rev_prev / orders_prev) if orders_prev > 0 else 0.0
+
+    # Basket composition — only meaningful once orders carry multiple lines.
+    lines_curr = int(len(df_curr))
+    units_curr = int(df_curr["quantity"].sum())
+    lines_per_order_curr = (lines_curr / orders_curr) if orders_curr > 0 else 0.0
+    lines_per_order_prev = (len(df_prev) / orders_prev) if orders_prev > 0 else 0.0
+    units_per_order_curr = (units_curr / orders_curr) if orders_curr > 0 else 0.0
 
     # MoM: last populated month of the selected year vs the calendar month before
     # it (which may fall in the previous year). Undefined when the year is empty.
@@ -98,8 +108,12 @@ def calculate_kpi_summary(schema: StarSchema, current_year: int = 2025) -> Dict[
         "yoy_gross_profit_pct": _safe_growth_pct(gp_curr, gp_prev),
         "gross_margin_delta_pp": round(margin_curr - margin_prev, 2) if margin_prev is not None else None,
         "orders_curr": orders_curr,
+        "order_lines_curr": lines_curr,
         "aov_curr": round(aov_curr, 2),
         "yoy_aov_pct": _safe_growth_pct(aov_curr, aov_prev),
+        "lines_per_order_curr": round(lines_per_order_curr, 2),
+        "yoy_lines_per_order_pct": _safe_growth_pct(lines_per_order_curr, lines_per_order_prev),
+        "units_per_order_curr": round(units_per_order_curr, 2),
         "pareto_top_20_share_pct": pareto_top_20_share,
     }
 
@@ -158,34 +172,45 @@ def calculate_profit_margin_by_dimension(schema: StarSchema, dimension: str = "c
             'region_name', 'market_zone', 'segment', 'country', 'tier'
 
     Returns:
-        DataFrame sorted by revenue descending.
+        DataFrame sorted by revenue descending, with columns: <dimension>,
+        revenue, cost, gross_profit, order_lines, orders, gross_margin_pct, aov.
+
+    Note on `orders` at order-line grain:
+        The dimension is joined onto the fact table and `order_id` is counted
+        DISTINCT once per group. Pre-aggregating per product and then summing the
+        counts would double-count an order that carries two products of the same
+        category. `orders` therefore means "distinct orders containing this
+        group", and consequently the column does not sum to the global order
+        count — a multi-category basket legitimately belongs to several groups.
     """
     fact = schema.fact_sales
 
-    aggregations = dict(
-        revenue=("revenue", "sum"),
-        cost=("cost", "sum"),
-        gross_profit=("gross_profit", "sum"),
-        orders=("order_id", "nunique"),
-    )
-
     if dimension in ("category", "sub_category", "product_name"):
-        merged = pd.merge(fact.groupby("product_id", as_index=False).agg(**aggregations), schema.dim_products, on="product_id", how="left")
+        dim, key = schema.dim_products, "product_id"
     elif dimension in ("region_name", "market_zone"):
-        merged = pd.merge(fact.groupby("region_id", as_index=False).agg(**aggregations), schema.dim_regions, on="region_id", how="left")
+        dim, key = schema.dim_regions, "region_id"
     elif dimension in ("segment", "country", "tier"):
-        merged = pd.merge(fact.groupby("customer_id", as_index=False).agg(**aggregations), schema.dim_customers, on="customer_id", how="left")
+        dim, key = schema.dim_customers, "customer_id"
     else:
         raise ValueError(
             f"Unsupported dimension {dimension!r}. Expected one of: category, sub_category, "
             "product_name, region_name, market_zone, segment, country, tier."
         )
 
-    grouped = merged.groupby(dimension, as_index=False).agg(
+    # `map` against an indexed Series beats a full merge here: the dimension is a
+    # small lookup (4-500 rows) and we only need one extra column, so there is no
+    # reason to rebuild the whole 45k-row frame with merge machinery.
+    lookup = dim.set_index(key)[dimension]
+    enriched = fact[["order_line_id", "order_id", "revenue", "cost", "gross_profit"]].assign(
+        **{dimension: fact[key].map(lookup)}
+    )
+
+    grouped = enriched.groupby(dimension, as_index=False).agg(
         revenue=("revenue", "sum"),
         cost=("cost", "sum"),
         gross_profit=("gross_profit", "sum"),
-        orders=("orders", "sum"),
+        order_lines=("order_line_id", "count"),
+        orders=("order_id", "nunique"),
     )
 
     grouped["gross_margin_pct"] = np.where(

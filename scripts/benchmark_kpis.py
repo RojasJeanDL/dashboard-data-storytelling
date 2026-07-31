@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import statistics
 import sys
@@ -96,12 +97,24 @@ def run(repeats: int, n_orders: int) -> Dict[str, object]:
         "TOTAL interactive refresh (all KPIs + all charts)": full_refresh,
     }
 
+    # System load matters: on a contended machine the median inflates while the
+    # minimum stays close to uncontended execution. Recording it lets a reader
+    # judge whether the medians below are trustworthy.
+    try:
+        load1, load5, load15 = os.getloadavg()
+    except (OSError, AttributeError):  # pragma: no cover - platform dependent
+        load1 = load5 = load15 = float("nan")
+
     return {
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
             "processor": platform.processor() or "n/a",
             "pandas": pd.__version__,
+            "cpu_count": os.cpu_count(),
+            "load_avg_1m": round(load1, 2),
+            "load_avg_5m": round(load5, 2),
+            "load_avg_15m": round(load15, 2),
         },
         "fact_rows": int(len(schema.fact_sales)),
         "repeats": repeats,
@@ -124,7 +137,11 @@ def main() -> None:
 
     env = report["environment"]
     print(f"\nKPI ENGINE BENCHMARK — {report['fact_rows']:,} fact rows, {report['repeats']} repeats")
-    print(f"Python {env['python']} | pandas {env['pandas']} | {env['platform']}\n")
+    print(f"Python {env['python']} | pandas {env['pandas']} | {env['platform']}")
+    print(f"CPUs {env['cpu_count']} | load avg {env['load_avg_1m']} / {env['load_avg_5m']} / {env['load_avg_15m']} (1m/5m/15m)")
+    if env["load_avg_1m"] > env["cpu_count"] * 0.7:
+        print("WARNING: machine is contended — read `min` as the representative figure, not `median`.")
+    print()
     print(f"{'Operation':<52}{'median':>10}{'p95':>10}{'min':>10}{'max':>10}")
     print("-" * 92)
     for name, stats in report["results"].items():

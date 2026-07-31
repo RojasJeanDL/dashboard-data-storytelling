@@ -209,6 +209,7 @@ MESSAGES = {
         "no_baseline": "Sin año base ({prev_year}) en el dataset",
         "margin_label": "Margen Bruto",
         "checkouts": "pedidos",
+        "lines_per_order": "líneas/pedido",
         "of_revenue": "del ingreso total",
         "level2_title": "Nivel 2: Dinámica de Ingresos y Rentabilidad por Categoría",
         "level3_title": "Nivel 3: Curva de Lorenz (Pareto 80/20), Regiones y Auditoría",
@@ -216,6 +217,7 @@ MESSAGES = {
         "story_yoy": "El análisis longitudinal {prev_year}–{year} revela una variación interanual del **{yoy}% en ingresos**, con la estacionalidad de Q4 como principal impulsor.",
         "story_yoy_na": "No hay datos de **{prev_year}** en el dataset, por lo que la comparación interanual para {year} no está disponible. Los ingresos de {year} ascienden a **${revenue:,.0f}**.",
         "story_pareto": "El **Principio de Pareto (80/20)** se confirma empíricamente: el **20% de las cuentas** concentra el **{pareto}% de la facturación** de {year}, con un **margen bruto del {margin}%** (excluye OPEX, logística y devoluciones).",
+        "story_basket": "La cesta media contiene **{lines} líneas de producto** y **{units} unidades** por pedido, sobre {orders:,} pedidos y {lines_total:,} líneas. El ticket medio (AOV) es de **${aov:,.2f}** a nivel de cesta, no de línea individual.",
         "audit_tab": "📋 Auditoría Granular de Pedidos",
         "audit_note": "Muestra los pedidos del año y filtros seleccionados. La descarga respeta la selección activa.",
         "download_csv": "📥 Descargar Datos Filtrados (CSV)",
@@ -224,7 +226,8 @@ MESSAGES = {
         "col_labels": {
             "order_id": "Pedido", "date": "Fecha", "customer_name": "Cuenta", "tier": "Nivel",
             "product_name": "Producto", "category": "Categoría", "region_name": "Región",
-            "quantity": "Uds.", "unit_price": "Precio Unit.", "revenue": "Ingreso", "gross_profit": "Bº Bruto",
+            "quantity": "Uds.", "order_units": "Uds. Pedido", "unit_price": "Precio Unit.",
+            "revenue": "Ingreso", "gross_profit": "Bº Bruto", "order_line": "Línea",
         },
     },
     "en": {
@@ -248,6 +251,7 @@ MESSAGES = {
         "no_baseline": "No baseline year ({prev_year}) in dataset",
         "margin_label": "Gross Margin",
         "checkouts": "orders",
+        "lines_per_order": "lines/order",
         "of_revenue": "of total revenue",
         "level2_title": "Level 2: Revenue Dynamics & Category Unit Economics",
         "level3_title": "Level 3: Lorenz Curve (Pareto 80/20), Regions & Granular Audit",
@@ -255,6 +259,7 @@ MESSAGES = {
         "story_yoy": "Longitudinal comparison {prev_year}–{year} shows a **{yoy}% YoY change in revenue**, with Q4 seasonality as the dominant driver.",
         "story_yoy_na": "The dataset contains no **{prev_year}** records, so the year-over-year comparison for {year} is unavailable. {year} revenue totals **${revenue:,.0f}**.",
         "story_pareto": "The **Pareto Principle (80/20)** holds empirically: **20% of accounts** concentrate **{pareto}% of {year} revenue**, at a **{margin}% gross margin** (excludes OPEX, logistics and returns).",
+        "story_basket": "The average basket holds **{lines} product lines** and **{units} units** per order, across {orders:,} orders and {lines_total:,} lines. Average Order Value is **${aov:,.2f}** measured at basket level, not per individual line.",
         "audit_tab": "📋 Granular Order Audit Table",
         "audit_note": "Shows orders for the selected year and filters. The download respects the active selection.",
         "download_csv": "📥 Download Filtered Dataset (CSV)",
@@ -263,7 +268,8 @@ MESSAGES = {
         "col_labels": {
             "order_id": "Order", "date": "Date", "customer_name": "Account", "tier": "Tier",
             "product_name": "Product", "category": "Category", "region_name": "Region",
-            "quantity": "Qty", "unit_price": "Unit Price", "revenue": "Revenue", "gross_profit": "Gross Profit",
+            "quantity": "Qty", "order_units": "Order Units", "unit_price": "Unit Price",
+            "revenue": "Revenue", "gross_profit": "Gross Profit", "order_line": "Line",
         },
     },
 }
@@ -424,7 +430,7 @@ with col3:
             f'${kpi["aov_curr"]:,.2f}',
             f'{msg["yoy_label"]} {yoy_aov_text}',
             yoy_aov_badge,
-            f'{kpi["orders_curr"]:,} {msg["checkouts"]}',
+            f'{kpi["orders_curr"]:,} {msg["checkouts"]} · {kpi["lines_per_order_curr"]:.2f} {msg["lines_per_order"]}',
         ),
         unsafe_allow_html=True,
     )
@@ -455,7 +461,15 @@ story_2 = msg["story_pareto"].format(
     year=selected_year,
 )
 
-st.info(f"**{msg['storytelling_title']}**\n\n1. {story_1}\n2. {story_2}", icon="💡")
+story_3 = msg["story_basket"].format(
+    lines=f'{kpi["lines_per_order_curr"]:.2f}',
+    units=f'{kpi["units_per_order_curr"]:.2f}',
+    orders=kpi["orders_curr"],
+    lines_total=kpi["order_lines_curr"],
+    aov=kpi["aov_curr"],
+)
+
+st.info(f"**{msg['storytelling_title']}**\n\n1. {story_1}\n2. {story_2}\n3. {story_3}", icon="💡")
 
 # ------------------------------------------- Level 2: Trends & unit economics
 st.markdown(f'<div class="section-header">{msg["level2_title"]}</div>', unsafe_allow_html=True)
@@ -488,10 +502,10 @@ with st.expander(msg["audit_tab"], expanded=False):
     audit_df = audit_df.merge(schema_dims.dim_regions[["region_id", "region_name"]], on="region_id", how="left")
 
     display_cols = [
-        "order_id", "date", "customer_name", "tier", "product_name",
+        "order_id", "order_line", "date", "customer_name", "tier", "product_name",
         "category", "region_name", "quantity", "unit_price", "revenue", "gross_profit",
     ]
-    audit_view = audit_df[display_cols].sort_values("date", ascending=False)
+    audit_view = audit_df[display_cols].sort_values(["date", "order_id", "order_line"], ascending=[False, True, True])
 
     st.dataframe(
         audit_view.rename(columns=msg["col_labels"]),
