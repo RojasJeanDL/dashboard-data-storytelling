@@ -1,0 +1,40 @@
+# ==============================================================================
+# dashboard-data-storytelling — .gitignore
+# ==============================================================================
+
+# Virtual environments & Python cache
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.ipynb_checkpoints/
+.ruff_cache/
+.mypy_cache/
+
+# AI assistant & internal portfolio directives (not part of the public project)
+GEMINI.md
+CLAUDE.md
+ESTADO_DEL_SISTEMA.md
+.agent/
+.gemini/
+.claude/
+
+# Streamlit secrets (config.toml IS tracked — it carries the shared theme)
+.streamlit/secrets.toml
+
+# OS & desktop shortcuts
+*.desktop
+*.lnk
+.DS_Store
+Thumbs.db
+
+# IDE config (shared settings are whitelisted below)
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+.idea/

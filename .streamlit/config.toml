@@ -1,0 +1,16 @@
+# Streamlit base theme. The in-app "Corporate Dark Mode" toggle restyles the page
+# at runtime; this file sets the *initial* paint so the app never flashes a light
+# chrome before the dark theme is injected.
+
+# `base` stays light: Streamlit's own widget internals (select popovers, radios)
+# are only fully legible on their native base. The app's dark theme is layered on
+# top via inject_custom_css(), which explicitly restyles those widgets.
+[theme]
+base = "light"
+primaryColor = "#3B82F6"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

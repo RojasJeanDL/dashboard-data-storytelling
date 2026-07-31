@@ -1,0 +1,16 @@
+# ==============================================================================
+# Development dependencies — tests, notebook execution and benchmarking.
+# Install on top of requirements.txt:  pip install -r requirements-dev.txt
+# ==============================================================================
+-r requirements.txt
+
+# Test suite
+pytest>=8.0.0,<11.0.0
+
+# Notebook execution (notebooks/executive_data_storytelling.ipynb)
+ipykernel>=6.29.0
+nbconvert>=7.16.0
+nbformat>=5.10.0
+
+# Static chart export so notebook figures render on GitHub
+kaleido>=0.2.1
