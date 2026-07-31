@@ -51,7 +51,7 @@ def apply_corporate_theme(fig: go.Figure, dark_mode: bool = True) -> go.Figure:
         font=dict(family=FONT_STACK, color=text_color, size=13),
         title_font_color=text_color,
         legend_font_color=text_color,
-        margin=dict(l=50, r=40, t=65, b=50),
+        margin=dict(l=35, r=25, t=55, b=75),
         hoverlabel=dict(
             bgcolor=bg_color,
             font_size=13,
@@ -60,10 +60,10 @@ def apply_corporate_theme(fig: go.Figure, dark_mode: bool = True) -> go.Figure:
         ),
         legend=dict(
             orientation="h",
-            yanchor="bottom",
-            y=1.02,
-            xanchor="right",
-            x=1,
+            yanchor="top",
+            y=-0.22,
+            xanchor="center",
+            x=0.5,
             bgcolor="rgba(0,0,0,0)",
         ),
     )
@@ -157,8 +157,8 @@ def create_revenue_yoy_chart(
         secondary_y=True,
     )
 
-    fig.update_layout(title=dict(text=labels["title"], font=dict(size=16, weight="bold")))
-    fig.update_xaxes(title_text=labels["xaxis"])
+    fig.update_layout(title=dict(text=labels["title"], font=dict(size=14, weight="bold")))
+    fig.update_xaxes(title_text=labels["xaxis"], tickangle=0)
     fig.update_yaxes(title_text=labels["yaxis"], secondary_y=False)
     fig.update_yaxes(title_text=labels["yoy"], secondary_y=True, showgrid=False)
 
@@ -206,7 +206,7 @@ def create_profit_margin_chart(margin_df: pd.DataFrame, lang: str = "es", dark_m
     )
 
     fig.update_layout(
-        title=dict(text=labels["title"], font=dict(size=16, weight="bold")),
+        title=dict(text=labels["title"], font=dict(size=14, weight="bold")),
         xaxis=dict(title=labels["xaxis"]),
         showlegend=False,
     )
@@ -292,8 +292,8 @@ def create_pareto_lorenz_chart(
         text=labels["top20_box"],
         showarrow=True,
         arrowhead=2,
-        ax=65,
-        ay=40,
+        ax=45,
+        ay=35,
         font=dict(size=12, color=PALETTE["secondary"], weight="bold"),
         bgcolor="rgba(16, 185, 129, 0.15)",
         bordercolor=PALETTE["secondary"],
@@ -302,7 +302,7 @@ def create_pareto_lorenz_chart(
     )
 
     fig.update_layout(
-        title=dict(text=labels["title"], font=dict(size=16, weight="bold")),
+        title=dict(text=labels["title"], font=dict(size=14, weight="bold")),
         xaxis=dict(title=labels["xaxis"], range=[0, 100]),
         yaxis=dict(title=labels["yaxis"], range=[0, 105]),
     )
@@ -352,7 +352,7 @@ def create_regional_performance_chart(region_df: pd.DataFrame, lang: str = "es",
     )
 
     fig.update_layout(
-        title=dict(text=labels["title"], font=dict(size=16, weight="bold")),
+        title=dict(text=labels["title"], font=dict(size=14, weight="bold")),
         barmode="group",
         xaxis=dict(title=labels["xaxis"]),
         yaxis=dict(title=labels["yaxis"]),
