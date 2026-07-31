@@ -395,7 +395,7 @@ header_container = st.container()
 col_year, col_region, col_cat, col_lang, col_theme = st.columns([1.2, 1.8, 1.8, 1.5, 1.3])
 
 with col_lang:
-    lang = "es" if st.radio("🌐 Idioma / Language", ["Español", "English"], horizontal=True) == "Español" else "en"
+    lang = "en" if st.radio("🌐 Language / Idioma", ["English", "Español"], horizontal=True, index=0) == "English" else "es"
     msg = MESSAGES[lang]
 
 with col_theme:
