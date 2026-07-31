@@ -207,7 +207,7 @@ MESSAGES = {
         "pareto_card_title": "Concentración Pareto 80/20",
         "yoy_label": "YoY",
         "vs_prev_year": "vs {prev_year}",
-        "no_baseline": "Sin año base ({prev_year}) en el dataset",
+        "no_baseline": "Año base del histórico (ejercicio inicial)",
         "margin_label": "Margen Bruto",
         "checkouts": "pedidos",
         "lines_per_order": "líneas",
@@ -216,7 +216,7 @@ MESSAGES = {
         "level3_title": "Nivel 3: Curva de Lorenz (Pareto 80/20), Regiones y Auditoría",
         "storytelling_title": "📖 Narrativa Analítica Comercial (Data Storytelling)",
         "story_yoy": "El análisis longitudinal {prev_year}–{year} revela una variación interanual del **{yoy}% en ingresos**, con la estacionalidad de Q4 como principal impulsor.",
-        "story_yoy_na": "No hay datos de **{prev_year}** en el dataset, por lo que la comparación interanual para {year} no está disponible. Los ingresos de {year} ascienden a **${revenue:,.0f}**.",
+        "story_yoy_na": "**{year}** es el ejercicio base (año 1 del histórico), con una facturación inicial de **${revenue:,.0f}** y sin comparativa interanual previa.",
         "story_pareto": "El **Principio de Pareto (80/20)** se confirma empíricamente: el **20% de las cuentas** concentra el **{pareto}% de la facturación** de {year}, con un **margen bruto del {margin}%** (excluye OPEX, logística y devoluciones).",
         "story_basket": "La cesta media contiene **{lines} líneas de producto** y **{units} unidades** por pedido, sobre {orders:,} pedidos y {lines_total:,} líneas. El ticket medio (AOV) es de **${aov:,.2f}** a nivel de cesta, no de línea individual.",
         "audit_tab": "📋 Auditoría Granular de Pedidos",
@@ -249,7 +249,7 @@ MESSAGES = {
         "pareto_card_title": "Pareto 80/20 Concentration",
         "yoy_label": "YoY",
         "vs_prev_year": "vs {prev_year}",
-        "no_baseline": "No baseline year ({prev_year}) in dataset",
+        "no_baseline": "Historical baseline (first reporting period)",
         "margin_label": "Gross Margin",
         "checkouts": "orders",
         "lines_per_order": "lines",
@@ -258,7 +258,7 @@ MESSAGES = {
         "level3_title": "Level 3: Lorenz Curve (Pareto 80/20), Regions & Granular Audit",
         "storytelling_title": "📖 Executive Data Storytelling Narrative",
         "story_yoy": "Longitudinal comparison {prev_year}–{year} shows a **{yoy}% YoY change in revenue**, with Q4 seasonality as the dominant driver.",
-        "story_yoy_na": "The dataset contains no **{prev_year}** records, so the year-over-year comparison for {year} is unavailable. {year} revenue totals **${revenue:,.0f}**.",
+        "story_yoy_na": "**{year}** serves as the historical baseline year (period 1), with initial revenue of **${revenue:,.0f}** and no prior-year comparison.",
         "story_pareto": "The **Pareto Principle (80/20)** holds empirically: **20% of accounts** concentrate **{pareto}% of {year} revenue**, at a **{margin}% gross margin** (excludes OPEX, logistics and returns).",
         "story_basket": "The average basket holds **{lines} product lines** and **{units} units** per order, across {orders:,} orders and {lines_total:,} lines. Average Order Value is **${aov:,.2f}** measured at basket level, not per individual line.",
         "audit_tab": "📋 Granular Order Audit Table",
@@ -332,12 +332,26 @@ def build_schema(fact: pd.DataFrame) -> StarSchema:
     )
 
 
-def format_growth(value: Optional[float], positive_is_good: bool = True) -> Tuple[str, str]:
-    """Renders a growth metric as (text, css_badge_class), showing N/A when undefined."""
+def format_growth(value: Optional[float], positive_is_good: bool = True, lang: str = "es") -> Tuple[str, str]:
+    """Renders a growth metric as (text, css_badge_class), showing Baseline year when undefined."""
     if value is None:
-        return "N/A", "badge-neutral"
+        return ("Año Base" if lang == "es" else "Baseline"), "badge-neutral"
     badge = ("badge-pos" if value >= 0 else "badge-neg") if positive_is_good else "badge-neutral"
     return f"{value:+.1f}%", badge
+
+
+def format_yoy_badge(
+    value: Optional[float],
+    yoy_label: str,
+    positive_is_good: bool = True,
+    lang: str = "es",
+) -> Tuple[str, str]:
+    """Renders a YoY growth badge without redundant prefix when value is undefined (Baseline Year)."""
+    if value is None:
+        text = "Año Base (Sin YoY)" if lang == "es" else "Baseline (No YoY)"
+        return text, "badge-neutral"
+    badge = ("badge-pos" if value >= 0 else "badge-neg") if positive_is_good else "badge-neutral"
+    return f"{yoy_label} {value:+.1f}%", badge
 
 
 def kpi_card(title: str, value: str, badge_text: str, badge_class: str, subtext: str) -> str:
@@ -433,7 +447,7 @@ if kpi["revenue_curr"] == 0:
 st.markdown(f'<div class="section-header">{msg["level1_title"]}</div>', unsafe_allow_html=True)
 col1, col2, col3, col4 = st.columns(4)
 
-yoy_rev_text, yoy_rev_badge = format_growth(kpi["yoy_revenue_pct"])
+yoy_rev_badge_text, yoy_rev_badge_class = format_yoy_badge(kpi["yoy_revenue_pct"], msg["yoy_label"], lang=lang)
 baseline_note = msg["vs_prev_year"].format(prev_year=prev_year) if kpi["has_prior_year"] else msg["no_baseline"].format(prev_year=prev_year)
 
 with col1:
@@ -441,34 +455,34 @@ with col1:
         kpi_card(
             msg["rev_card_title"].format(year=selected_year),
             f'${kpi["revenue_curr"]:,.0f}',
-            f'{msg["yoy_label"]} {yoy_rev_text}',
-            yoy_rev_badge,
+            yoy_rev_badge_text,
+            yoy_rev_badge_class,
             baseline_note,
         ),
         unsafe_allow_html=True,
     )
 
 with col2:
-    yoy_gp_text, _ = format_growth(kpi["yoy_gross_profit_pct"])
+    yoy_gp_badge_text, _ = format_yoy_badge(kpi["yoy_gross_profit_pct"], msg["yoy_label"], lang=lang)
     st.markdown(
         kpi_card(
             msg["profit_card_title"],
             f'${kpi["gross_profit_curr"]:,.0f}',
             f'{msg["margin_label"]}: {kpi["gross_margin_pct"]:.1f}%',
             "badge-pos" if kpi["gross_margin_pct"] >= 25 else "badge-neutral",
-            f'{msg["yoy_label"]} {yoy_gp_text}',
+            yoy_gp_badge_text,
         ),
         unsafe_allow_html=True,
     )
 
 with col3:
-    yoy_aov_text, yoy_aov_badge = format_growth(kpi["yoy_aov_pct"])
+    yoy_aov_badge_text, yoy_aov_badge_class = format_yoy_badge(kpi["yoy_aov_pct"], msg["yoy_label"], lang=lang)
     st.markdown(
         kpi_card(
             msg["aov_card_title"],
             f'${kpi["aov_curr"]:,.2f}',
-            f'{msg["yoy_label"]} {yoy_aov_text}',
-            yoy_aov_badge,
+            yoy_aov_badge_text,
+            yoy_aov_badge_class,
             f'{kpi["orders_curr"]:,} {msg["checkouts"]} · {kpi["lines_per_order_curr"]:.2f} {msg["lines_per_order"]}',
         ),
         unsafe_allow_html=True,

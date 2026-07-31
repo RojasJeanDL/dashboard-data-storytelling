@@ -175,7 +175,7 @@ group"* and does not sum to the global order count — that is correct, and it i
 under test.
 
 **Growth metrics return `None`, never `0.0`, when the baseline is missing.**
-Selecting 2024 — which has no 2023 to compare against — shows `N/A`, not "+0.0%
+Selecting 2024 — which has no 2023 to compare against — shows `Baseline / Año Base`, not "+0.0%
 growth". Reporting an unavailable comparison as flat growth fabricates a business
 fact, and there is a regression test pinning this behaviour.
 
@@ -195,7 +195,7 @@ These are properties of the model, stated up front rather than buried:
 | :-- | :--- | :--- |
 | **L1** | **`gross_profit` is gross, not net.** It excludes OPEX, customer acquisition cost, shipping, returns and tax. | The blended ~64% margin is a *gross* margin. It is not comparable to a real retailer's net margin, and nothing in this repo labels it "net profit". |
 | **L3** | **The catalogue is SaaS-heavy** (~83% gross margin, ~61% of revenue). | This is what pushes the blended margin above physical-retail norms. |
-| **L4** | **Only 2024–2025 exist.** | YoY is defined for 2025 only; 2024 correctly reports `N/A`. |
+| **L4** | **Only 2024–2025 exist.** | YoY is defined for 2025 only; 2024 correctly reports `Baseline / Año Base`. |
 | **L5** | **Sampling weights ≠ realised growth.** The generator up-weights 2025 by 1.185, but weights are normalised across the full calendar. | Realised YoY is **+16.19%**, not +18.5%. The dashboard reports the measured value. |
 | **L6** | **All amounts are USD.** `dim_regions.currency` is descriptive only. | No FX translation is modelled. |
 | **L7** | **`app.py` has no automated tests.** | The Streamlit layer is verified manually; the KPI engine and chart builders beneath it are covered. |

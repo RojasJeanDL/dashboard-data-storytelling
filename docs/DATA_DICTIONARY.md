@@ -204,7 +204,7 @@ cost, gross profit and `order_lines` do reconcile exactly.
 
 Growth metrics return **`None`, never `0.0`**, when the comparison baseline is
 absent (e.g. 2024 YoY, where 2023 is outside the dataset). The UI renders `None`
-as `N/A`. Reporting an unavailable comparison as flat growth would fabricate a
+as `Año Base` / `Baseline`. Reporting an unavailable comparison as flat growth would fabricate a
 business fact. Enforced by `test_missing_baseline_year_returns_none_not_zero`.
 
 ---

@@ -126,7 +126,7 @@ version is published here because none is retained in the codebase.
 
 | Power BI / DAX | Python (`src/kpi_metrics.py`) | Note |
 | :--- | :--- | :--- |
-| `DIVIDE([Rev] − [Rev LY], [Rev LY])` | Boolean slice on `date_key // 10000`, guarded by `_safe_growth_pct` | `DIVIDE` returns blank on a zero denominator; the Python side returns `None`, rendered as `N/A`. |
+| `DIVIDE([Rev] − [Rev LY], [Rev LY])` | Boolean slice on `date_key // 10000`, guarded by `_safe_growth_pct` | `DIVIDE` returns blank on a zero denominator; the Python side returns `None`, rendered as `Año Base / Baseline`. |
 | `DIVIDE([Gross Profit], [Revenue])` | `gross_profit.sum() / revenue.sum()` per slice | Gross margin only — see `docs/DATA_DICTIONARY.md` §5. |
 | `DIVIDE([Revenue], DISTINCTCOUNT(Order))` | `revenue.sum() / order_id.nunique()` | The fact table is at order-line grain, so dividing by `len(df)` would yield an average line value, not AOV. |
 | `CALCULATE(DISTINCTCOUNT(Order), FILTER(dim_products, ...))` | dimension mapped onto the fact table, then one `nunique()` per group | Summing per-product counts would double-count a basket holding two SKUs of the same category. |

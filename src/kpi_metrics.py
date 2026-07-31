@@ -15,8 +15,8 @@ Accounting note:
 Comparison note:
     Growth measures return `None` — not `0.0` — when the comparison baseline is
     absent (e.g. asking for 2024 YoY when 2023 is outside the dataset). The UI
-    renders `None` as "N/A" so an unavailable comparison is never displayed as
-    flat growth.
+    renders `None` as "Año Base" / "Baseline" so an unavailable comparison is
+    never displayed as flat growth.
 """
 
 from typing import Dict, Optional, Tuple, Union
