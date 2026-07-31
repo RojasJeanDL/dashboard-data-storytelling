@@ -115,8 +115,6 @@ def calculate_yoy_growth_series(schema: StarSchema, current_year: int = 2025) ->
         yoy_growth_pct (NaN where the prior-year baseline is zero).
     """
     df = schema.fact_sales
-    year_s = df["date_key"] // 10000
-    month_s = (df["date_key"] // 100) % 100
 
     month_names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     calendar = pd.DataFrame({"month": range(1, 13)})
@@ -125,7 +123,17 @@ def calculate_yoy_growth_series(schema: StarSchema, current_year: int = 2025) ->
         calendar["revenue_curr"] = 0.0
         calendar["revenue_prev"] = 0.0
     else:
-        monthly = df.groupby([year_s.rename("year"), month_s.rename("month")], as_index=False)["revenue"].sum()
+        # Group by real columns, not by external Series. Passing Series keys with
+        # as_index=False drops the grouping keys entirely on pandas 2.x (KeyError
+        # on "year") and raises a FutureWarning on 3.x.
+        work = pd.DataFrame(
+            {
+                "year": df["date_key"] // 10000,
+                "month": (df["date_key"] // 100) % 100,
+                "revenue": df["revenue"],
+            }
+        )
+        monthly = work.groupby(["year", "month"], as_index=False)["revenue"].sum()
         curr = monthly[monthly["year"] == current_year].rename(columns={"revenue": "revenue_curr"})
         prev = monthly[monthly["year"] == (current_year - 1)].rename(columns={"revenue": "revenue_prev"})
         calendar = calendar.merge(curr[["month", "revenue_curr"]], on="month", how="left")
