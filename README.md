@@ -3,6 +3,9 @@
 **Author:** Jean Carlos Rojas Herrera (`RojasJeanDL`)
 **Target roles:** Data Analyst · BI Developer · AI Trainer
 
+### ▶️ **[Open the live dashboard](https://rojasjeandl-bi-dashboard.streamlit.app/)** — no install required
+
+[![Live demo](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://rojasjeandl-bi-dashboard.streamlit.app/)
 [![Tests](https://github.com/RojasJeanDL/dashboard-data-storytelling/actions/workflows/tests.yml/badge.svg)](https://github.com/RojasJeanDL/dashboard-data-storytelling/actions/workflows/tests.yml)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.30%2B-FF4B4B.svg)](https://streamlit.io)
@@ -70,6 +73,10 @@ Both themes and both languages are switchable at runtime from the sidebar.
 ---
 
 ## 🚀 Quick start
+
+**The fastest route is the [live dashboard](https://rojasjeandl-bi-dashboard.streamlit.app/)** — it runs in the
+browser with nothing to install. Run it locally only if you want to inspect or
+modify the code:
 
 ```bash
 git clone https://github.com/RojasJeanDL/dashboard-data-storytelling.git
