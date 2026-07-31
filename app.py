@@ -39,7 +39,7 @@ st.set_page_config(
     page_title="Executive BI Dashboard | Data Storytelling",
     page_icon="📊",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 
@@ -65,32 +65,36 @@ def inject_custom_css(dark_mode: bool) -> None:
 
     .stApp {{ background-color: {bg_color}; }}
 
-    /* The sidebar must follow the theme toggle too, otherwise dark mode ships
-       a white control panel next to a near-black canvas. Widget internals are
-       restyled explicitly: recolouring only the container leaves dark text on a
-       dark select, which is worse than not theming it at all. */
-    [data-testid="stSidebar"] {{
-        background-color: {sidebar_bg};
-        border-right: 1px solid {card_border};
+    /* Completely hide Streamlit sidebar and collapse button */
+    [data-testid="collapsedControl"],
+    [data-testid="stSidebar"],
+    [data-testid="stSidebarNav"] {{
+        display: none !important;
     }}
-    [data-testid="stSidebar"] label,
-    [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2,
-    [data-testid="stSidebar"] h3, [data-testid="stSidebar"] p {{
+
+    /* Top Executive Filter Bar section title */
+    .filter-bar-header {{
+        font-size: 1.05rem;
+        font-weight: 700;
         color: {text_color};
+        margin-top: 0.25rem;
+        margin-bottom: 0.5rem;
+        letter-spacing: 0.5px;
     }}
+
     /* Selector note: Streamlit >=1.5x exposes selectboxes as
        [data-testid="stSelectbox"] with an inner [role="combobox"]; the older
        [data-baseweb="select"] hook no longer exists. Both the closed control and
        the open dropdown are themed, otherwise the popover stays light while the
        page is dark. */
-    [data-testid="stSidebar"] [data-testid="stSelectbox"] > div,
-    [data-testid="stSidebar"] [role="combobox"] {{
+    [data-testid="stSelectbox"] > div,
+    [role="combobox"] {{
         background-color: {card_bg} !important;
         border-color: {card_border} !important;
         color: {text_color} !important;
     }}
-    [data-testid="stSidebar"] [role="combobox"] * {{ color: {text_color} !important; }}
-    [data-testid="stSidebar"] [data-testid="stSelectbox"] svg {{ fill: {sub_color}; }}
+    [role="combobox"] * {{ color: {text_color} !important; }}
+    [data-testid="stSelectbox"] svg {{ fill: {sub_color}; }}
 
     [data-testid="stSelectboxVirtualDropdown"],
     [data-testid="stSelectboxVirtualDropdown"] [role="option"] {{
@@ -385,33 +389,47 @@ if _missing:
     )
     st.stop()
 
-with st.sidebar:
-    st.markdown("### 🌐 Language / Idioma")
-    lang = "es" if st.radio("Idioma / Language", ["Español", "English"], horizontal=True, label_visibility="collapsed") == "Español" else "en"
+# --------------------------------------------------------------------- Header & Top Controls
+header_container = st.container()
+
+col_year, col_region, col_cat, col_lang, col_theme = st.columns([1.2, 1.8, 1.8, 1.5, 1.3])
+
+with col_lang:
+    lang = "es" if st.radio("🌐 Idioma / Language", ["Español", "English"], horizontal=True) == "Español" else "en"
     msg = MESSAGES[lang]
 
+with col_theme:
     dark_mode = st.toggle(msg["theme_label"], value=True)
 
-    st.divider()
-    st.markdown(f"### {msg['sidebar_header']}")
+inject_custom_css(dark_mode=dark_mode)
 
+with header_container:
+    st.title(msg["title"])
+    st.markdown(f"*{msg['subtitle']}*")
+    st.caption(msg["synthetic_banner"])
+    st.markdown(f'<div class="filter-bar-header">{msg["sidebar_header"]}</div>', unsafe_allow_html=True)
+
+schema_dims = build_schema(base_fact)
+region_names = list(schema_dims.dim_regions["region_name"])
+category_names = sorted(schema_dims.dim_products["category"].unique())
+
+with col_year:
     selected_year = st.selectbox(msg["year_label"], available_years, index=0)
 
-    schema_dims = build_schema(base_fact)
-    region_names = list(schema_dims.dim_regions["region_name"])
-    category_names = sorted(schema_dims.dim_products["category"].unique())
-
-    # Language-independent keys keep the widget selection stable across EN/ES.
+with col_region:
     selected_region = st.selectbox(
         msg["region_label"], [None] + region_names, index=0,
         format_func=lambda r: msg["all_regions"] if r is None else r,
     )
+
+with col_cat:
     selected_category = st.selectbox(
         msg["category_label"], [None] + category_names, index=0,
         format_func=lambda c: msg["all_categories"] if c is None else c,
     )
 
-inject_custom_css(dark_mode=dark_mode)
+st.divider()
+
 prev_year = selected_year - 1
 
 # ------------------------------------------------------------- Filter the facts
@@ -432,12 +450,6 @@ yoy_df = calculate_yoy_growth_series(filtered_schema, current_year=selected_year
 margin_cat_df = calculate_profit_margin_by_dimension(filtered_schema, dimension="category")
 region_df = calculate_profit_margin_by_dimension(filtered_schema, dimension="region_name")
 pareto_df, pareto_share = calculate_pareto_80_20(filtered_schema, year_filter=selected_year)
-
-# --------------------------------------------------------------------- Header
-st.title(msg["title"])
-st.markdown(f"*{msg['subtitle']}*")
-st.caption(msg["synthetic_banner"])
-st.divider()
 
 if kpi["revenue_curr"] == 0:
     st.warning(msg["empty_selection"])

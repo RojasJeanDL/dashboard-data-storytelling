@@ -76,7 +76,7 @@ it and the orange curve *is* the concentration.
 ![YoY revenue trend](images/04_yoy_revenue_trend.png)
 
 ### Light theme, Spanish locale
-Both themes and both languages are switchable at runtime from the sidebar.
+Both themes and both languages are switchable at runtime from the top executive control bar (100% full-width layout, no vertical sidebar).
 
 ![Light theme, Spanish](images/05_dashboard_light_es.png)
 
